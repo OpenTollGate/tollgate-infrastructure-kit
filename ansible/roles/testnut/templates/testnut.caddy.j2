@@ -1,0 +1,4 @@
+# testnut: test-only Cashu mint (managed by tollgate-infrastructure-kit)
+{{ testnut_domain }} {
+	reverse_proxy {{ testnut_listen_host }}:{{ testnut_listen_port }}
+}

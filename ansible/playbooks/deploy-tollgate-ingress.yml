@@ -1,0 +1,12 @@
+---
+# Deploy the tollgate-ingress control plane.
+#   ansible-playbook -i inventory/hosts.yml playbooks/deploy-tollgate-ingress.yml \
+#     -e base_domain=orangesync.tech
+#   ansible-playbook -i inventory/hosts.yml playbooks/deploy-tollgate-ingress.yml \
+#     -e target_hosts=vps2 -e base_domain=orangesync.tech
+- name: Deploy the tollgate-ingress control plane
+  hosts: "{{ target_hosts | default('vps') }}"
+  become: true
+  gather_facts: true
+  roles:
+    - tollgate_ingress

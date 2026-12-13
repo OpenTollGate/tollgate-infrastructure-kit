@@ -1,0 +1,187 @@
+---
+- name: Testnut | Ensure directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ testnut_base_dir }}"
+    - "{{ testnut_base_dir }}/data"
+
+- name: Testnut | Check for an existing mnemonic
+  ansible.builtin.stat:
+    path: "{{ testnut_base_dir }}/mint_key"
+  register: _testnut_key
+
+- name: Testnut | Read the existing mnemonic
+  ansible.builtin.slurp:
+    src: "{{ testnut_base_dir }}/mint_key"
+  register: _testnut_saved
+  when: _testnut_key.stat.exists
+
+- name: Testnut | Install the mnemonic library
+  ansible.builtin.pip:
+    name: mnemonic
+    state: present
+    extra_args: "--break-system-packages"
+  when:
+    - not _testnut_key.stat.exists
+    - testnut_mnemonic | length == 0
+
+- name: Testnut | Generate a dedicated test mnemonic
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "from mnemonic import Mnemonic; print(Mnemonic('english').generate(128))"
+  register: _testnut_generated
+  changed_when: true
+  no_log: true
+  when:
+    - not _testnut_key.stat.exists
+    - testnut_mnemonic | length == 0
+
+- name: Testnut | Select the mnemonic
+  ansible.builtin.set_fact:
+    _testnut_mnemonic: >-
+      {{ (_testnut_saved.content | b64decode | trim)
+         if _testnut_key.stat.exists
+         else (testnut_mnemonic if testnut_mnemonic | length > 0
+               else (_testnut_generated.stdout | trim)) }}
+
+- name: Testnut | Persist the mnemonic
+  ansible.builtin.copy:
+    content: "{{ _testnut_mnemonic }}\n"
+    dest: "{{ testnut_base_dir }}/mint_key"
+    mode: "0600"
+  when: not _testnut_key.stat.exists
+  no_log: true
+
+- name: Testnut | Write the container environment
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ testnut_base_dir }}/.env"
+    mode: "0600"
+  no_log: true
+
+- name: Testnut | Write the mint configuration
+  ansible.builtin.template:
+    src: config.toml.j2
+    dest: "{{ testnut_base_dir }}/data/config.toml"
+    mode: "0644"
+
+- name: Testnut | Write the compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ testnut_base_dir }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Testnut | Start the mint
+  community.docker.docker_compose_v2:
+    project_src: "{{ testnut_base_dir }}"
+    state: present
+    pull: missing
+  when: testnut_enabled | bool
+
+- name: Testnut | Stop the mint when disabled
+  community.docker.docker_compose_v2:
+    project_src: "{{ testnut_base_dir }}"
+    state: absent
+  when: not (testnut_enabled | bool)
+
+- name: Testnut | Wait for the local mint
+  ansible.builtin.uri:
+    url: "http://{{ testnut_listen_host }}:{{ testnut_listen_port }}/v1/info"
+    return_content: true
+    status_code: 200
+  register: _testnut_info
+  until: _testnut_info.status == 200
+  retries: 30
+  delay: 2
+  when: testnut_enabled | bool
+
+- name: Testnut | Write the Caddy snippet
+  ansible.builtin.template:
+    src: testnut.caddy.j2
+    dest: "{{ testnut_caddy_snippet }}"
+    mode: "0644"
+  register: _testnut_caddy
+  when: testnut_manage_caddy | bool
+
+- name: Testnut | Ensure Caddy imports the snippet
+  ansible.builtin.lineinfile:
+    path: "{{ testnut_caddy_main }}"
+    line: "import {{ testnut_caddy_import }}"
+    insertafter: EOF
+  register: _testnut_import
+  when: testnut_manage_caddy | bool
+
+- name: Testnut | Validate the Caddyfile
+  ansible.builtin.command: "{{ testnut_caddy_validate_command }}"
+  changed_when: false
+  when:
+    - testnut_manage_caddy | bool
+    - (_testnut_caddy.changed or _testnut_import.changed)
+
+- name: Testnut | Reload Caddy
+  ansible.builtin.command: "{{ testnut_caddy_reload_command }}"
+  changed_when: true
+  when:
+    - testnut_manage_caddy | bool
+    - (_testnut_caddy.changed or _testnut_import.changed)
+
+- name: Testnut | Verify the public mint
+  ansible.builtin.uri:
+    url: "https://{{ testnut_domain }}/v1/info"
+    return_content: true
+    status_code: 200
+  register: _testnut_public
+  until: _testnut_public.status == 200
+  retries: 30
+  delay: 3
+  when: testnut_enabled | bool
+
+- name: Testnut | Update the mint registry
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import json, os, pathlib
+        path = pathlib.Path(os.environ["REG_PATH"])
+        data = json.loads(path.read_text()) if path.exists() else {"mints": []}
+        entry = {
+            "npub": os.environ.get("NPUB", "unknown"),
+            "hex_pubkey": os.environ["HEX_PUBKEY"],
+            "subdomain": "testnut",
+            "url": os.environ["MINT_URL"],
+            "rest_port": int(os.environ["REST_PORT"]),
+            "grpc_port": int(os.environ["GRPC_PORT"]),
+            "container_name": os.environ["CONTAINER"],
+            "units": os.environ["UNITS"],
+            "max_single_issuance": int(os.environ["MAX_MINT"]),
+            "max_balance": 1000000,
+        }
+        kept = [m for m in data.get("mints", []) if m.get("subdomain") != "testnut"]
+        before = [m for m in data.get("mints", []) if m.get("subdomain") == "testnut"]
+        same = bool(before) and {k: v for k, v in before[0].items() if k in entry} == {
+            k: entry[k] for k in entry if k in before[0]
+        }
+        data["mints"] = kept + [entry]
+        path.write_text(json.dumps(data, indent=2) + "\n")
+        print("unchanged" if same else "updated")
+  environment:
+    REG_PATH: "{{ testnut_registry }}"
+    NPUB: "{{ testnut_npub | default('') }}"
+    HEX_PUBKEY: "{{ _testnut_info.json.pubkey | default('') }}"
+    MINT_URL: "https://{{ testnut_domain }}"
+    REST_PORT: "{{ testnut_listen_port }}"
+    GRPC_PORT: "{{ testnut_management_port }}"
+    CONTAINER: "{{ testnut_container_name }}"
+    UNITS: "{{ testnut_units }}"
+    MAX_MINT: "{{ testnut_max_mint }}"
+  register: _testnut_registry_result
+  changed_when: "'updated' in _testnut_registry_result.stdout"
+  when:
+    - testnut_update_registry | bool
+    - testnut_enabled | bool

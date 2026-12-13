@@ -1,0 +1,20 @@
+[Unit]
+Description=tollgate-ingress control plane
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory={{ tollgate_ingress_base_dir }}
+EnvironmentFile={{ tollgate_ingress_env_file }}
+ExecStart={{ tollgate_ingress_venv }}/bin/uvicorn --factory tollgate_ingress.api:app_factory --host {{ tollgate_ingress_listen_host }} --port {{ tollgate_ingress_listen_port }}
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ tollgate_ingress_base_dir }}
+
+[Install]
+WantedBy=multi-user.target

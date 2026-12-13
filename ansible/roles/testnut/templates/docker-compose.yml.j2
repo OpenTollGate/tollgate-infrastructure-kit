@@ -1,0 +1,11 @@
+services:
+  {{ testnut_container_name }}:
+    image: {{ testnut_image }}
+    container_name: {{ testnut_container_name }}
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    volumes:
+      - {{ testnut_base_dir }}/data:/data
+    command: ["--work-dir", "/data", "--config", "/data/config.toml", "--enable-logging"]
