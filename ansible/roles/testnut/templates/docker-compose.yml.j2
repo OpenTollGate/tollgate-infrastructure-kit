@@ -6,6 +6,7 @@ services:
     network_mode: host
     env_file:
       - .env
+    entrypoint: ["cdk-mintd"]
     volumes:
       - {{ testnut_base_dir }}/data:/data
     command: ["--work-dir", "/data", "--config", "/data/config.toml", "--enable-logging"]

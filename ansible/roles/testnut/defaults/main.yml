@@ -4,8 +4,9 @@ testnut_enabled: true
 testnut_domain: "testnut.{{ base_domain }}"
 testnut_container_name: mint-testnut
 # Pin the same cdk-mintd line the shared mints run. `cashubtc/mintd:latest`
-# moved to a config-init workflow and no longer reads the env/TOML layout.
-testnut_image: cdk-mintd-grpc:0.17.3
+# moved to a config-init workflow and no longer reads the env/TOML layout, so
+# stay on 0.17.3; the tag is public, unlike a host-local build.
+testnut_image: cashubtc/mintd:0.17.3
 testnut_base_dir: "{{ tollgate_base_dir | default('/opt/tollgate') }}/mints/testnut"
 testnut_listen_host: 127.0.0.1
 testnut_listen_port: 8091
