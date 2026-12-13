@@ -150,8 +150,10 @@
         import json, os, pathlib
         path = pathlib.Path(os.environ["REG_PATH"])
         data = json.loads(path.read_text()) if path.exists() else {"mints": []}
+        before = [m for m in data.get("mints", []) if m.get("subdomain") == "testnut"]
+        previous = before[0] if before else {}
         entry = {
-            "npub": os.environ.get("NPUB", "unknown"),
+            "npub": os.environ.get("NPUB") or previous.get("npub", "unknown"),
             "hex_pubkey": os.environ["HEX_PUBKEY"],
             "subdomain": "testnut",
             "url": os.environ["MINT_URL"],
@@ -163,9 +165,8 @@
             "max_balance": 1000000,
         }
         kept = [m for m in data.get("mints", []) if m.get("subdomain") != "testnut"]
-        before = [m for m in data.get("mints", []) if m.get("subdomain") == "testnut"]
-        same = bool(before) and {k: v for k, v in before[0].items() if k in entry} == {
-            k: entry[k] for k in entry if k in before[0]
+        same = bool(before) and {k: v for k, v in previous.items() if k in entry} == {
+            k: entry[k] for k in entry if k in previous
         }
         data["mints"] = kept + [entry]
         path.write_text(json.dumps(data, indent=2) + "\n")
