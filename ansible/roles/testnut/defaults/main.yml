@@ -1,0 +1,28 @@
+---
+# Test-only Cashu mint ("testnut"). Not for production funds.
+testnut_enabled: true
+testnut_domain: "testnut.{{ base_domain }}"
+testnut_container_name: mint-testnut
+# Pin the same cdk-mintd line the shared mints run. `cashubtc/mintd:latest`
+# moved to a config-init workflow and no longer reads the env/TOML layout.
+testnut_image: cdk-mintd-grpc:0.17.3
+testnut_base_dir: "{{ tollgate_base_dir | default('/opt/tollgate') }}/mints/testnut"
+testnut_listen_host: 127.0.0.1
+testnut_listen_port: 8091
+testnut_management_port: 50058
+testnut_units: sat
+testnut_max_mint: 10000
+# Leave empty to reuse mint_key or generate one on first run. Never reuse the
+# production mint's mnemonic.
+testnut_mnemonic: "{{ lookup('env', 'TESTNUT_MNEMONIC') | default('', true) }}"
+
+testnut_manage_caddy: true
+testnut_caddy_main: /etc/caddy/Caddyfile
+testnut_caddy_dir: /etc/caddy
+testnut_caddy_snippet: /etc/caddy/testnut.caddy
+testnut_caddy_import: testnut.caddy
+testnut_caddy_validate_command: "caddy validate --config /etc/caddy/Caddyfile"
+testnut_caddy_reload_command: "systemctl reload caddy"
+
+testnut_update_registry: true
+testnut_registry: "{{ tollgate_base_dir | default('/opt/tollgate') }}/mints/registry.json"

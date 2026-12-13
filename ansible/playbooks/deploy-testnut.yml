@@ -1,0 +1,11 @@
+---
+# Deploy the test-only Cashu mint (testnut).
+#   ansible-playbook -i inventory/hosts.yml playbooks/deploy-testnut.yml
+#   ansible-playbook -i inventory/hosts.yml playbooks/deploy-testnut.yml \
+#     -e target_hosts=vps2 -e base_domain=orangesync.tech
+- name: Deploy the test-only Cashu mint
+  hosts: "{{ target_hosts | default('vps') }}"
+  become: true
+  gather_facts: true
+  roles:
+    - testnut

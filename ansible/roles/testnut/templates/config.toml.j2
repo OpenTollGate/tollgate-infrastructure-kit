@@ -1,0 +1,36 @@
+[info]
+url = "https://{{ testnut_domain }}"
+listen_host = "{{ testnut_listen_host }}"
+listen_port = {{ testnut_listen_port }}
+enable_info_page = true
+
+[info.quote_ttl]
+mint_ttl = 600
+melt_ttl = 120
+
+[mint_management_rpc]
+enabled = true
+address = "{{ testnut_listen_host }}"
+port = {{ testnut_management_port }}
+allow_insecure = true
+
+[database]
+engine = "sqlite"
+
+[ln]
+ln_backend = "fakewallet"
+unit = "{{ testnut_units }}"
+min_mint = 1
+max_mint = {{ testnut_max_mint }}
+min_melt = 1
+max_melt = {{ testnut_max_mint }}
+
+[fake_wallet]
+fee_percent = 0
+reserve_fee_min = 0
+min_delay_time = 0
+max_delay_time = 0
+
+[limits]
+max_inputs = 1000
+max_outputs = 1000

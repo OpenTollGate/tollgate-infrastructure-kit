@@ -1,0 +1,227 @@
+---
+- name: Ingress | Install base packages
+  ansible.builtin.apt:
+    name:
+      - git
+      - python3-venv
+      - python3-pip
+      - curl
+      - openssl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ingress | Ensure directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ tollgate_ingress_base_dir }}", mode: "0755" }
+    - { path: "{{ tollgate_ingress_wallet_dir }}", mode: "0700" }
+    - { path: /etc/tollgate, mode: "0755" }
+
+- name: Ingress | Check for an existing env file
+  ansible.builtin.stat:
+    path: "{{ tollgate_ingress_env_file }}"
+  register: _ingress_env_stat
+
+- name: Ingress | Read the existing env file
+  ansible.builtin.slurp:
+    src: "{{ tollgate_ingress_env_file }}"
+  register: _ingress_env_existing
+  when: _ingress_env_stat.stat.exists
+
+- name: Ingress | Default the existing token
+  ansible.builtin.set_fact:
+    _ingress_existing_token: ""
+
+- name: Ingress | Extract the existing token
+  ansible.builtin.set_fact:
+    _ingress_existing_token: >-
+      {{ ((_ingress_env_existing.content | b64decode)
+          | regex_findall('(?m)^TOLLGATE_INGRESS_TOKEN=(.+)$') | first) | default('', true) }}
+  when: _ingress_env_stat.stat.exists
+  no_log: true
+
+- name: Ingress | Select the bearer token
+  ansible.builtin.set_fact:
+    _tollgate_ingress_token: "{{ tollgate_ingress_token | trim }}"
+  no_log: true
+
+- name: Ingress | Reuse the on-disk token
+  ansible.builtin.set_fact:
+    _tollgate_ingress_token: "{{ _ingress_existing_token }}"
+  when: _tollgate_ingress_token | length == 0
+  no_log: true
+
+- name: Ingress | Generate a token on first run
+  ansible.builtin.command: openssl rand -hex 32
+  register: _ingress_generated
+  when: _tollgate_ingress_token | length == 0
+  changed_when: true
+  no_log: true
+
+- name: Ingress | Use the generated token
+  ansible.builtin.set_fact:
+    _tollgate_ingress_token: "{{ _ingress_generated.stdout | trim }}"
+  when: _tollgate_ingress_token | length == 0
+  no_log: true
+
+- name: Ingress | Refuse to continue without a token
+  ansible.builtin.assert:
+    that:
+      - _tollgate_ingress_token | length >= 16
+    fail_msg: "a bearer token of at least 16 characters is required"
+
+- name: Ingress | Check out the pinned source
+  ansible.builtin.git:
+    repo: "{{ tollgate_ingress_repo }}"
+    dest: "{{ tollgate_ingress_src_dir }}"
+    version: "{{ tollgate_ingress_ref }}"
+    force: true
+  register: _ingress_src
+
+- name: Ingress | Create the virtualenv
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -m
+      - venv
+      - "{{ tollgate_ingress_venv }}"
+    creates: "{{ tollgate_ingress_venv }}/bin/pip"
+
+- name: Ingress | Check for an installed uvicorn
+  ansible.builtin.stat:
+    path: "{{ tollgate_ingress_venv }}/bin/uvicorn"
+  register: _ingress_uvicorn
+
+- name: Ingress | Install the API
+  ansible.builtin.command:
+    argv:
+      - "{{ tollgate_ingress_venv }}/bin/pip"
+      - install
+      - -e
+      - ".[api]"
+    chdir: "{{ tollgate_ingress_src_dir }}"
+  when: _ingress_src.changed or not _ingress_uvicorn.stat.exists
+  changed_when: true
+
+- name: Ingress | Install the pinned cdk-cli
+  ansible.builtin.get_url:
+    url: "{{ tollgate_ingress_cdk_cli_url }}"
+    dest: "{{ tollgate_ingress_cdk_cli }}"
+    mode: "0755"
+    checksum: "sha256:{{ tollgate_ingress_cdk_cli_sha256 }}"
+    force: false
+
+- name: Ingress | Install the Cashu redeem adapter
+  ansible.builtin.copy:
+    src: cdk-redeem.sh
+    dest: "{{ tollgate_ingress_base_dir }}/cdk-redeem.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ingress | Write the environment file
+  ansible.builtin.template:
+    src: ingress.env.j2
+    dest: "{{ tollgate_ingress_env_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: restart tollgate-ingress
+
+- name: Ingress | Install the systemd unit
+  ansible.builtin.template:
+    src: tollgate-ingress.service.j2
+    dest: "/etc/systemd/system/{{ tollgate_ingress_service }}.service"
+    mode: "0644"
+  notify: restart tollgate-ingress
+
+- name: Ingress | Enable and start the service
+  ansible.builtin.systemd:
+    name: "{{ tollgate_ingress_service }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Ingress | Flush pending restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Ingress | Wait for the local health probe
+  ansible.builtin.uri:
+    url: "http://{{ tollgate_ingress_listen_host }}:{{ tollgate_ingress_listen_port }}/health"
+    status_code: 200
+  register: _ingress_health
+  until: _ingress_health.status == 200
+  retries: 30
+  delay: 2
+
+- name: Ingress | Verify the API rejects an unauthenticated request
+  ansible.builtin.uri:
+    url: "http://{{ tollgate_ingress_listen_host }}:{{ tollgate_ingress_listen_port }}/v1/providers"
+    status_code: 401
+
+- name: Ingress | Write the Caddy snippet
+  ansible.builtin.template:
+    src: ingress.caddy.j2
+    dest: "{{ tollgate_ingress_caddy_snippet }}"
+    mode: "0644"
+  register: _ingress_caddy
+  when: tollgate_ingress_manage_caddy | bool
+
+- name: Ingress | Ensure Caddy imports the snippet
+  ansible.builtin.lineinfile:
+    path: "{{ tollgate_ingress_caddy_main }}"
+    line: "import {{ tollgate_ingress_caddy_import }}"
+    insertafter: EOF
+  register: _ingress_import
+  when: tollgate_ingress_manage_caddy | bool
+
+- name: Ingress | Validate the Caddyfile
+  ansible.builtin.command: "{{ tollgate_ingress_caddy_validate_command }}"
+  changed_when: false
+  when:
+    - tollgate_ingress_manage_caddy | bool
+    - (_ingress_caddy.changed or _ingress_import.changed)
+
+- name: Ingress | Reload Caddy
+  ansible.builtin.command: "{{ tollgate_ingress_caddy_reload_command }}"
+  changed_when: true
+  when:
+    - tollgate_ingress_manage_caddy | bool
+    - (_ingress_caddy.changed or _ingress_import.changed)
+
+- name: Ingress | Probe the public health endpoint (best effort)
+  ansible.builtin.uri:
+    url: "https://{{ tollgate_ingress_domain }}/health"
+    status_code: 200
+  register: _ingress_public
+  until: _ingress_public.status | default(0) == 200
+  retries: 10
+  delay: 3
+  failed_when: false
+  when:
+    - tollgate_ingress_enabled | bool
+    - tollgate_ingress_verify_public | bool
+
+- name: Ingress | Warn when public TLS is still pending
+  ansible.builtin.debug:
+    msg: >-
+      https://{{ tollgate_ingress_domain }} is not serving yet
+      ({{ _ingress_public.msg | default('status ' ~ (_ingress_public.status | default(0))) }}).
+      The control plane is healthy on loopback; Caddy retries the certificate
+      automatically (ACME rate limits can delay it).
+  when:
+    - tollgate_ingress_enabled | bool
+    - tollgate_ingress_verify_public | bool
+    - _ingress_public.status | default(0) != 200
+
+- name: Ingress | Show how to read the bearer token
+  ansible.builtin.debug:
+    msg: >-
+      Control plane ready at https://{{ tollgate_ingress_domain }}.
+      Read the token with: sudo grep TOLLGATE_INGRESS_TOKEN
+      {{ tollgate_ingress_env_file }}

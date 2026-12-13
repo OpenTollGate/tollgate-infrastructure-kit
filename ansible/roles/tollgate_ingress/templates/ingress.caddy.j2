@@ -1,0 +1,4 @@
+# tollgate-ingress control plane (managed by tollgate-infrastructure-kit)
+{{ tollgate_ingress_domain }} {
+	reverse_proxy {{ tollgate_ingress_listen_host }}:{{ tollgate_ingress_listen_port }}
+}

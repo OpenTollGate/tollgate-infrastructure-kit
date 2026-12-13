@@ -1,0 +1,41 @@
+---
+# tollgate-ingress control plane (FastAPI + SQLite), pinned to a reviewed ref.
+tollgate_ingress_enabled: true
+tollgate_ingress_repo: https://github.com/OpenTollGate/tollgate-ingress.git
+tollgate_ingress_ref: 738d1173d33e32fdc79c6a44cdb141709e2a8e46
+tollgate_ingress_base_dir: "{{ tollgate_base_dir | default('/opt/tollgate') }}/ingress"
+tollgate_ingress_src_dir: "{{ tollgate_ingress_base_dir }}/src"
+tollgate_ingress_venv: "{{ tollgate_ingress_base_dir }}/venv"
+tollgate_ingress_db: "{{ tollgate_ingress_base_dir }}/ingress.db"
+tollgate_ingress_user: root
+tollgate_ingress_listen_host: 127.0.0.1
+tollgate_ingress_listen_port: 8099
+tollgate_ingress_domain: "ingress.{{ base_domain }}"
+tollgate_ingress_env_file: /etc/tollgate/ingress.env
+tollgate_ingress_service: tollgate-ingress
+# Required. Set it or let the role generate one on first run; an existing
+# value in the env file is reused so restarts do not rotate the token.
+tollgate_ingress_token: "{{ lookup('env', 'TOLLGATE_INGRESS_TOKEN') | default('', true) }}"
+
+# Real Cashu settlement: the wallet command receives CASHU_TOKEN and
+# CASHU_AMOUNT_MSAT and prints the CommandCashuGateway JSON contract.
+tollgate_ingress_cdk_cli_version: "0.18.8"
+tollgate_ingress_cdk_cli_url: "https://github.com/cashubtc/cdk/releases/download/v{{ tollgate_ingress_cdk_cli_version }}/cdk-cli-{{ tollgate_ingress_cdk_cli_version }}-x86_64"
+tollgate_ingress_cdk_cli_sha256: "5ea4d02fdcabc00c20db3519cdd6c3ee22e79d517dcc4e6f6db30bc6d698473a"
+tollgate_ingress_cdk_cli: /usr/local/bin/cdk-cli
+tollgate_ingress_wallet_dir: "{{ tollgate_ingress_base_dir }}/cdk-wallet"
+tollgate_ingress_mint: "https://mint.orangesync.tech"
+tollgate_ingress_bytes_per_sat: 1048576
+tollgate_ingress_cashu_timeout: 60
+
+# Public TLS is issued by Caddy, but ACME can be externally rate limited. The
+# role always verifies the local control plane and the 401 boundary; the public
+# probe is best-effort and only warns, because Caddy keeps retrying.
+tollgate_ingress_verify_public: true
+tollgate_ingress_manage_caddy: true
+tollgate_ingress_caddy_main: /etc/caddy/Caddyfile
+tollgate_ingress_caddy_dir: /etc/caddy
+tollgate_ingress_caddy_snippet: /etc/caddy/ingress.caddy
+tollgate_ingress_caddy_import: ingress.caddy
+tollgate_ingress_caddy_validate_command: "caddy validate --config /etc/caddy/Caddyfile"
+tollgate_ingress_caddy_reload_command: "systemctl reload caddy"
